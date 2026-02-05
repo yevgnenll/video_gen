@@ -5,6 +5,7 @@ FastAPI 엔드포인트를 통해 ScriptGenerator를 HTTP에서 바로 호출할
 from __future__ import annotations
 
 from fastapi import FastAPI, HTTPException, status
+from openai import RateLimitError
 from pydantic import BaseModel, Field, validator
 
 from .script_generator import ScriptGenerator, ScriptGeneratorError
@@ -63,6 +64,13 @@ async def generate_scripts(payload: GenerateRequest) -> GenerateResponse:
     for keyword in payload.keywords:
         try:
             draft = generator.generate(topic=keyword, keywords=[keyword])
+        except RateLimitError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    "OpenAI 쿼터를 초과했습니다. 결제 수단을 추가하거나 사용량을 줄인 뒤 재시도하세요."
+                ),
+            ) from exc
         except ScriptGeneratorError as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,

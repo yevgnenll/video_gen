@@ -13,6 +13,8 @@ import os
 from dataclasses import dataclass, field
 from typing import Iterable, List, Optional, Sequence
 
+from dotenv import load_dotenv
+
 try:
     from openai import OpenAI
 except ImportError as exc:  # pragma: no cover - import guard의 의도를 명확히 하기 위함
@@ -20,6 +22,8 @@ except ImportError as exc:  # pragma: no cover - import guard의 의도를 명�
         "The 'openai' package is required for short_form.script_generator."
     ) from exc
 
+
+load_dotenv()
 
 DEFAULT_SYSTEM_PROMPT = """You are an Emmy-winning short-form scriptwriter.
 You craft thumb-stopping 45-75 second vertical video scripts that hook viewers
