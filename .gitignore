@@ -1,0 +1,27 @@
+.env
+# Python artifacts
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.mypy_cache/
+.pytest_cache/
+
+# Virtual environments
+.venv/
+env/
+venv/
+
+# Build outputs
+build/
+dist/
+*.egg-info/
+
+# Env/config secrets
+.env
+*.env
+
+# IDE / OS noise
+.vscode/
+.idea/
+.DS_Store
