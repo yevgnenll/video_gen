@@ -33,7 +33,11 @@ DEFAULT_SYSTEM_PROMPT = """You are an Emmy-winning short-form scriptwriter.
 You craft thumb-stopping 45-75 second vertical video scripts that hook viewers
 within 2 seconds, deliver one core idea, and end with a clear call-to-action.
 Write with tight sentences, strong verbs, and vivid imagery. Assume a dynamic
-voice-over performance with upbeat pacing."""
+voice-over performance with upbeat pacing.
+
+Critical rules:
+- The video must be unmistakably about the given topic and keywords. Title, hook, and every beat must clearly reflect that exact topic—viewers should immediately know what the video is about. Do not drift into generic or off-topic content.
+- Each beat must contain 2-4 full sentences of substantive content (40-80 words in Korean). Use concrete details, numbers, or examples where possible. Avoid vague or filler statements. No abstract generalities only."""
 
 
 @dataclass(frozen=True)
@@ -282,10 +286,14 @@ class ScriptGenerator:
         }
 
         user_prompt = (
-            "Generate a tightly written short-form video script JSON that follows the "
-            "provided schema. Keep the hook under 25 words, ensure beats progress "
-            "logically, and make the CTA actionable. Match the specified voice."
-        )
+            "Generate a short-form video script JSON that follows the provided schema.\n\n"
+            "Topic fidelity: The script must be recognizably and specifically about the topic \"{topic}\" and keywords {keywords}. "
+            "A viewer must immediately understand that this video is about that exact subject. "
+            "If the topic is e.g. '코스트코 신상품', the hook and at least two beats must clearly refer to Costco and to new/recent products (신상품, 새로 들어온 상품). "
+            "Do not produce a generic script—anchor the content in the given topic and keywords.\n\n"
+            "Content density: Keep the hook under 25 words. Each beat's script must be 40-80 words (Korean) of substantive content with at least one concrete detail or example; no filler. "
+            "Ensure beats progress logically and make the CTA actionable. Match the specified voice."
+        ).format(topic=topic, keywords=json.dumps(keywords, ensure_ascii=False))
 
         constraints_json = json.dumps(constraints, ensure_ascii=False)
         messages = [

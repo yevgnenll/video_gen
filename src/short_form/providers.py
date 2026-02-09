@@ -196,9 +196,23 @@ class GeminiProvider(ScriptLLMProvider):
             if (genai and self._api_key and http_options)
             else None
         )
+        self._use_grounding = (
+            os.getenv("SHORT_FORM_GEMINI_USE_GROUNDING", "").lower()
+            in {"1", "true", "yes"}
+        )
 
     def configured(self) -> bool:
         return self._client is not None
+
+    def _grounding_tools(self) -> List[Any]:
+        """Grounding with Google Search 툴. RAG(웹 검색 기반 보강) 시 사용."""
+        if not self._use_grounding or genai_types is None:
+            return []
+        try:
+            tool = genai_types.Tool(google_search=genai_types.GoogleSearch())
+            return [tool]
+        except Exception:
+            return []
 
     def _extract_model_names(self, payload: Any) -> List[str]:
         """models.list() 응답에서 generateContent 가능한 모델 이름만 추출."""
@@ -264,7 +278,10 @@ class GeminiProvider(ScriptLLMProvider):
         temperature: float,
         response_schema: Optional[dict],
     ) -> str:
-        config = {"temperature": temperature}
+        config: Dict[str, Any] = {"temperature": temperature}
+        tools = self._grounding_tools()
+        if tools:
+            config["tools"] = tools
 
         response = self._client.models.generate_content(  # type: ignore[union-attr]
             model=model,
