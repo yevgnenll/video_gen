@@ -54,6 +54,17 @@ uvicorn short_form.api:app --reload --port 8000
 
 기본 서버는 `http://127.0.0.1:8000`에서 동작하며, `/docs`(Swagger UI)와 `/redoc` 자동 문서 페이지를 FastAPI가 제공합니다.
 
+### 429(Rate Limit) 완화
+
+Gemini 무료 tier는 분당 요청 수(RPM) 제한이 있어, 요청이 몰리면 429가 발생할 수 있습니다. 아래 환경 변수로 호출 간 지연을 둘 수 있습니다.
+
+| 환경 변수 | 기본값 | 설명 |
+|-----------|--------|------|
+| `SHORT_FORM_DELAY_BETWEEN_REQUESTS_SECONDS` | `4` | **API**: 키워드가 여러 개일 때, 키워드 처리 사이 대기 시간(초). `0`이면 미적용. |
+| `SHORT_FORM_DELAY_BETWEEN_PROVIDERS_SECONDS` | `2` | **ScriptGenerator**: 한 provider 실패 후 다음 provider 시도 전 대기(초). |
+| `SHORT_FORM_GEMINI_DELAY_BETWEEN_MODELS_SECONDS` | `4` | **Gemini**: 다음 모델 시도 전 대기(초). |
+| `SHORT_FORM_GEMINI_DELAY_ON_RATE_LIMIT_SECONDS` | `5` | **Gemini**: 429/ResourceExhausted 발생 시 다음 시도 전 대기(초). |
+
 ## API 명세
 - **엔드포인트**: `POST /generate`
 - **요청 바디**

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import time
 from dataclasses import dataclass, field
 from typing import Iterable, List, Optional, Sequence
 
@@ -178,11 +179,18 @@ class ScriptGenerator:
             extra_notes=extra_notes,
         )
 
+        delay_between_providers = max(
+            0,
+            int(os.getenv("SHORT_FORM_DELAY_BETWEEN_PROVIDERS_SECONDS", "2")),
+        )
+
         errors: List[str] = []
         for provider in self._providers:
             if not provider.configured():
                 errors.append(f"{provider.name}: 설정 누락")
                 continue
+            if errors and delay_between_providers > 0:
+                time.sleep(delay_between_providers)
             try:
                 raw_text = provider.generate(
                     messages=messages,

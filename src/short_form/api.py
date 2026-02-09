@@ -4,10 +4,19 @@ FastAPI 엔드포인트를 통해 ScriptGenerator를 HTTP에서 바로 호출할
 
 from __future__ import annotations
 
+import asyncio
+import os
+
 from fastapi import FastAPI, HTTPException, status
 from pydantic import BaseModel, Field, validator
 
 from .script_generator import ScriptGenerator, ScriptGeneratorError
+
+# Gemini 무료 tier RPM(분당 15회) 완화: 키워드 간 대기 시간(초). 0이면 미적용.
+DELAY_BETWEEN_REQUESTS_SECONDS = max(
+    0,
+    int(os.getenv("SHORT_FORM_DELAY_BETWEEN_REQUESTS_SECONDS", "4")),
+)
 
 
 class GenerateRequest(BaseModel):
@@ -60,7 +69,10 @@ generator = ScriptGenerator()
 async def generate_scripts(payload: GenerateRequest) -> GenerateResponse:
     """키워드 배열을 받아 각 항목에 대해 1분 내외의 스크립트를 생성."""
     scripts: list[ScriptItem] = []
-    for keyword in payload.keywords:
+    for i, keyword in enumerate(payload.keywords):
+        if i > 0 and DELAY_BETWEEN_REQUESTS_SECONDS > 0:
+            await asyncio.sleep(DELAY_BETWEEN_REQUESTS_SECONDS)
+
         try:
             draft = generator.generate(topic=keyword, keywords=[keyword])
         except ScriptGeneratorError as exc:

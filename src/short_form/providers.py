@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from abc import ABC, abstractmethod
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -297,6 +298,22 @@ class GeminiProvider(ScriptLLMProvider):
             "지침:\n" + user_prompt,
         ]
 
+        delay_normal = max(
+            0,
+            int(os.getenv("SHORT_FORM_GEMINI_DELAY_BETWEEN_MODELS_SECONDS", "4")),
+        )
+        delay_on_rate_limit = max(
+            delay_normal,
+            int(os.getenv("SHORT_FORM_GEMINI_DELAY_ON_RATE_LIMIT_SECONDS", "5")),
+        )
+
+        def _delay_after_error(err_msg: str) -> None:
+            if "429" in err_msg or "resource_exhausted" in err_msg.lower():
+                if delay_on_rate_limit > 0:
+                    time.sleep(delay_on_rate_limit)
+            elif delay_normal > 0:
+                time.sleep(delay_normal)
+
         errors: List[str] = []
 
         if os.getenv("SHORT_FORM_GEMINI_USE_MODEL_LIST", "").lower() in {"1", "true", "yes"}:
@@ -312,8 +329,10 @@ class GeminiProvider(ScriptLLMProvider):
                     )
                 except ProviderGenerationError as exc:
                     errors.append(str(exc))
+                    _delay_after_error(str(exc))
                 except Exception as exc:  # pragma: no cover - API 예외 다양성
                     errors.append(f"{model_name}: {exc}")
+                    _delay_after_error(str(exc))
 
         for model_name in self._model_candidates:
             try:
@@ -325,8 +344,10 @@ class GeminiProvider(ScriptLLMProvider):
                 )
             except ProviderGenerationError as exc:
                 errors.append(str(exc))
+                _delay_after_error(str(exc))
             except Exception as exc:  # pragma: no cover - API 예외 다양성
                 errors.append(f"{model_name}: {exc}")
+                _delay_after_error(str(exc))
 
         if self._should_try_model_list(errors):
             self._model_list_tried = True
@@ -343,8 +364,10 @@ class GeminiProvider(ScriptLLMProvider):
                     )
                 except ProviderGenerationError as exc:
                     errors.append(str(exc))
+                    _delay_after_error(str(exc))
                 except Exception as exc:  # pragma: no cover - API 예외 다양성
                     errors.append(f"{model_name}: {exc}")
+                    _delay_after_error(str(exc))
 
         raise ProviderGenerationError("; ".join(errors))
 
