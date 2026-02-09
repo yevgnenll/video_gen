@@ -65,6 +65,18 @@ Gemini 무료 tier는 분당 요청 수(RPM) 제한이 있어, 요청이 몰리�
 | `SHORT_FORM_GEMINI_DELAY_BETWEEN_MODELS_SECONDS` | `4` | **Gemini**: 다음 모델 시도 전 대기(초). |
 | `SHORT_FORM_GEMINI_DELAY_ON_RATE_LIMIT_SECONDS` | `5` | **Gemini**: 429/ResourceExhausted 발생 시 다음 시도 전 대기(초). |
 
+### RAG: Grounding with Google Search (실험)
+
+Gemini 전용으로 웹 검색 기반 보강(RAG)을 켤 수 있습니다. 켜면 대본 생성 시 모델이 Google Search를 사용해 최신·실제 정보를 반영할 수 있습니다.
+
+| 환경 변수 | 기본값 | 설명 |
+|-----------|--------|------|
+| `SHORT_FORM_GEMINI_USE_GROUNDING` | (미설정) | `1`, `true`, `yes` 중 하나로 설정하면 Gemini 호출 시 Google Search 툴 사용. |
+
+- **적용 범위**: Gemini provider 사용 시에만 동작합니다.
+- **한도**: 일반 generate 호출과 동일한 RPM/RPD를 사용합니다. (프리 티어 내 사용 가능)
+- **테스트**: 이 기능은 `feature/rag-grounding` 브랜치에서 제공됩니다.
+
 ## API 명세
 - **엔드포인트**: `POST /generate`
 - **요청 바디**
