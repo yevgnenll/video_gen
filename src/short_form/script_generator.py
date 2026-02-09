@@ -1,8 +1,8 @@
 """
 숏폼 영상 자동화를 위한 스크립트 생성 헬퍼입니다.
 
-이 모듈은 OpenAI Chat Completions API를 감싸고 구조화된 JSON 응답을 강제하여
-오디오·비주얼·편집 등 이후 단계가 별도 파싱 없이 출력을 바로 사용할 수 있게 합니다.
+이 모듈은 OpenAI, ChatGPT, Gemini와 같은 복수 LLM을 감싸고 구조화된 JSON 응답을
+강제하여 오디오·비주얼·편집 등 이후 단계가 별도 파싱 없이 출력을 바로 사용할 수 있게 합니다.
 """
 
 from __future__ import annotations
@@ -15,12 +15,15 @@ from typing import Iterable, List, Optional, Sequence
 
 from dotenv import load_dotenv
 
-try:
-    from openai import OpenAI
-except ImportError as exc:  # pragma: no cover - import guard의 의도를 명확히 하기 위함
-    raise RuntimeError(
-        "The 'openai' package is required for short_form.script_generator."
-    ) from exc
+from .providers import (
+    ChatGPTProvider,
+    GeminiProvider,
+    OpenAIResponsesProvider,
+    ProviderConfigurationError,
+    ProviderGenerationError,
+    ScriptLLMProvider,
+    build_providers,
+)
 
 
 load_dotenv()
@@ -75,10 +78,15 @@ class ScriptDraft:
 class ScriptGeneratorError(RuntimeError):
     """유효한 스크립트를 만들지 못했을 때 발생하는 예외입니다."""
 
+    def __init__(self, message: str, *, causes: Optional[Sequence[str]] = None) -> None:
+        super().__init__(message)
+        self.causes = list(causes or [])
+
 
 class ScriptGenerator:
     """
-    하나의 토픽을 OpenAI GPT 모델을 이용해 1분짜리 스크립트로 변환합니다.
+    하나의 토픽을 여러 LLM(OpenAI Responses, Gemini, ChatGPT) 가운데 성공하는 곳에 위임해
+    1분짜리 스크립트로 변환합니다.
 
     예시
     ----
@@ -98,19 +106,48 @@ class ScriptGenerator:
         model: str = "gpt-4o-mini",
         temperature: float = 0.65,
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
-        client: Optional[OpenAI] = None,
+        providers: Optional[Sequence[ScriptLLMProvider]] = None,
+        provider_order: Optional[Sequence[str]] = None,
     ) -> None:
-        resolved_key = api_key or os.getenv("OPENAI_API_KEY")
-        if client is None:
-            if not resolved_key:
-                raise ScriptGeneratorError(
-                    "Missing OpenAI API key. Set OPENAI_API_KEY or pass api_key."
-                )
-            client = OpenAI(api_key=resolved_key)
-        self._client = client
+        self._api_key = api_key or os.getenv("OPENAI_API_KEY")
         self._model = model
         self._temperature = temperature
         self._system_prompt = system_prompt.strip()
+        self._providers = list(providers) if providers else self._build_providers(provider_order)
+        if not self._providers:
+            raise ScriptGeneratorError(
+                "사용 가능한 LLM provider가 없습니다. API 키 설정을 확인하세요."
+            )
+
+    def _build_providers(
+        self,
+        provider_order: Optional[Sequence[str]],
+    ) -> List[ScriptLLMProvider]:
+        """환경 변수와 전달 인자를 기반으로 Provider 리스트를 만든다."""
+        order = list(provider_order) if provider_order else None
+        default_providers = build_providers(order)
+
+        tuned: List[ScriptLLMProvider] = []
+        for provider in default_providers:
+            if isinstance(provider, OpenAIResponsesProvider):
+                tuned.append(
+                    OpenAIResponsesProvider(
+                        api_key=self._api_key,
+                        model=os.getenv("SHORT_FORM_OPENAI_MODEL"),
+                    )
+                )
+            elif isinstance(provider, ChatGPTProvider):
+                tuned.append(
+                    ChatGPTProvider(
+                        api_key=self._api_key,
+                        model=self._model,
+                    )
+                )
+            elif isinstance(provider, GeminiProvider):
+                tuned.append(provider)
+            else:
+                tuned.append(provider)
+        return tuned
 
     def generate(
         self,
@@ -130,7 +167,7 @@ class ScriptGenerator:
             dict.fromkeys(ref.strip() for ref in (references or []) if ref)
         )
 
-        payload = self._build_payload(
+        messages, constraints_json, user_prompt, response_schema = self._build_payload(
             topic=topic,
             keywords=keyword_list,
             target_duration_seconds=target_duration_seconds,
@@ -141,22 +178,35 @@ class ScriptGenerator:
             extra_notes=extra_notes,
         )
 
-        response = self._client.chat.completions.create(
-            model=self._model,
-            temperature=self._temperature,
-            response_format={"type": "json_object"},
-            messages=payload,
-        )
+        errors: List[str] = []
+        for provider in self._providers:
+            if not provider.configured():
+                errors.append(f"{provider.name}: 설정 누락")
+                continue
+            try:
+                raw_text = provider.generate(
+                    messages=messages,
+                    constraints_json=constraints_json,
+                    user_prompt=user_prompt,
+                    temperature=self._temperature,
+                    system_prompt=self._system_prompt,
+                    response_schema=response_schema,
+                )
+                return self._parse_response(
+                    raw_text,
+                    topic=topic,
+                    target_duration_seconds=target_duration_seconds,
+                    keywords=keyword_list,
+                )
+            except (ProviderConfigurationError, ProviderGenerationError) as exc:
+                errors.append(f"{provider.name}: {exc}")
+            except Exception as exc:  # pragma: no cover - LLM 예외 다양성
+                errors.append(f"{provider.name}: {exc}")
 
-        raw_text = (response.choices[0].message.content or "").strip()
-        if not raw_text:
-            raise ScriptGeneratorError("OpenAI returned an empty response.")
-
-        return self._parse_response(
-            raw_text,
-            topic=topic,
-            target_duration_seconds=target_duration_seconds,
-            keywords=keyword_list,
+        summary = "; ".join(errors) if errors else "원인 미상"
+        raise ScriptGeneratorError(
+            "모든 LLM provider가 실패했습니다: " + summary,
+            causes=errors,
         )
 
     def _build_payload(
@@ -170,7 +220,48 @@ class ScriptGenerator:
         call_to_action_hint: Optional[str],
         references: List[str],
         extra_notes: Optional[str],
-    ) -> List[dict]:
+    ) -> tuple[List[dict], str, str, dict]:
+        response_schema = {
+            "title": "ShortFormScript",
+            "type": "object",
+            "required": [
+                "title",
+                "hook",
+                "beats",
+                "call_to_action",
+                "estimated_duration_seconds",
+            ],
+            "properties": {
+                "title": {"type": "string"},
+                "hook": {"type": "string"},
+                "beats": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": [
+                            "label",
+                            "summary",
+                            "script",
+                            "duration_seconds",
+                        ],
+                        "properties": {
+                            "label": {"type": "string"},
+                            "summary": {"type": "string"},
+                            "script": {"type": "string"},
+                            "duration_seconds": {"type": "integer"},
+                        },
+                    },
+                    "minItems": 3,
+                    "maxItems": 6,
+                },
+                "call_to_action": {"type": "string"},
+                "estimated_duration_seconds": {"type": "integer"},
+                "references": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+            },
+        }
         constraints = {
             "topic": topic,
             "target_duration_seconds": target_duration_seconds,
@@ -180,47 +271,6 @@ class ScriptGenerator:
             "call_to_action_hint": call_to_action_hint,
             "references": references,
             "extra_notes": extra_notes,
-            "json_schema": {
-                "title": "ShortFormScript",
-                "type": "object",
-                "required": [
-                    "title",
-                    "hook",
-                    "beats",
-                    "call_to_action",
-                    "estimated_duration_seconds",
-                ],
-                "properties": {
-                    "title": {"type": "string"},
-                    "hook": {"type": "string"},
-                    "beats": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "required": [
-                                "label",
-                                "summary",
-                                "script",
-                                "duration_seconds",
-                            ],
-                            "properties": {
-                                "label": {"type": "string"},
-                                "summary": {"type": "string"},
-                                "script": {"type": "string"},
-                                "duration_seconds": {"type": "integer"},
-                            },
-                        },
-                        "minItems": 3,
-                        "maxItems": 6,
-                    },
-                    "call_to_action": {"type": "string"},
-                    "estimated_duration_seconds": {"type": "integer"},
-                    "references": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                    },
-                },
-            },
         }
 
         user_prompt = (
@@ -229,11 +279,13 @@ class ScriptGenerator:
             "logically, and make the CTA actionable. Match the specified voice."
         )
 
-        return [
+        constraints_json = json.dumps(constraints, ensure_ascii=False)
+        messages = [
             {"role": "system", "content": self._system_prompt},
-            {"role": "user", "content": json.dumps(constraints)},
+            {"role": "user", "content": constraints_json},
             {"role": "user", "content": user_prompt},
         ]
+        return messages, constraints_json, user_prompt, response_schema
 
     def _parse_response(
         self,
@@ -281,7 +333,9 @@ class ScriptGenerator:
 
 
 def _build_cli() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Generate short-form scripts with OpenAI.")
+    parser = argparse.ArgumentParser(
+        description="Generate short-form scripts using OpenAI, Gemini, or ChatGPT."
+    )
     parser.add_argument("--topic", required=True, help="Main topic or keyword for the script.")
     parser.add_argument(
         "--keywords",
